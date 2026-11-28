@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -65,24 +66,12 @@ func (s *Service) Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		w.Write([]byte("# TYPE rpcache_requests_total counter\nrpcache_requests_total " + itoa(s.calls.Load()) + "\n# TYPE rpcache_errors_total counter\nrpcache_errors_total " + itoa(s.failures.Load()) + "\n"))
+		fmt.Fprintf(w, "# TYPE rpcache_requests_total counter\nrpcache_requests_total %d\n"+
+			"# TYPE rpcache_errors_total counter\nrpcache_errors_total %d\n",
+			s.calls.Load(), s.failures.Load())
 	})
 	mux.HandleFunc("POST /rpc", s.serve)
 	return mux
-}
-func itoa(n uint64) string {
-	if n == 0 {
-		return "0"
-	}
-	b := make([]byte, 0, 20)
-	for n > 0 {
-		b = append(b, byte(n%10)+'0')
-		n /= 10
-	}
-	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
-		b[i], b[j] = b[j], b[i]
-	}
-	return string(b)
 }
 func (s *Service) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) == 1
@@ -141,13 +130,14 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	started = true
 	go func() {
 		defer func() { <-s.slots }()
+		var result Result
+		var err error
 		if req.Method == "Cache.Get" {
-			v, e := s.node.Read(req.Params.Key, 2*time.Second)
-			done <- outcome{v, e}
+			result, err = s.node.Read(req.Params.Key, 2*time.Second)
 		} else {
-			v, e := s.node.Write(Command{ID: req.ID, Op: req.Method, Key: req.Params.Key, Value: req.Params.Value}, 2*time.Second)
-			done <- outcome{v, e}
+			result, err = s.node.Write(Command{ID: req.ID, Op: req.Method, Key: req.Params.Key, Value: req.Params.Value}, 2*time.Second)
 		}
+		done <- outcome{result, err}
 	}()
 	select {
 	case out := <-done:

@@ -117,10 +117,9 @@ func (n *Node) Read(key string, timeout time.Duration) (Result, error) {
 	if r.Found && n.Cache != nil {
 		sum := sha256.Sum256([]byte(key + "\x00" + r.Value))
 		cacheKey := "ordered:" + hex.EncodeToString(sum[:])
-		if item, e := n.Cache.Get(cacheKey); e == nil && string(item.Value) == r.Value {
-			return r, nil
+		if item, err := n.Cache.Get(cacheKey); err != nil || string(item.Value) != r.Value {
+			_ = n.Cache.Set(&memcache.Item{Key: cacheKey, Value: []byte(r.Value), Expiration: 300})
 		}
-		_ = n.Cache.Set(&memcache.Item{Key: cacheKey, Value: []byte(r.Value), Expiration: 300})
 	}
 	return r, nil
 }
@@ -221,10 +220,7 @@ func (n *Node) accept() {
 			}
 			ctx, cancel := context.WithTimeout(n.ctx, 2500*time.Millisecond)
 			defer cancel()
-			out := n.Protocol.Receive(ctx, p)
-			if e = writePacket(conn, out); e != nil {
-				return
-			}
+			_ = writePacket(conn, n.Protocol.Receive(ctx, p))
 		}()
 	}
 }
